@@ -54,9 +54,10 @@ public:
     const std::vector<FunctionParameter> params;
     const ASTNodePtr returnType; // 可能为nullptr
     const ASTNodePtr body; // block expression
-    FunctionDefinition(int l, std::string n, ASTNodePtr s, std::vector<FunctionParameter> p, ASTNodePtr r, ASTNodePtr b) : 
+    const bool hasGenericParams;
+    FunctionDefinition(int l, std::string n, ASTNodePtr s, std::vector<FunctionParameter> p, ASTNodePtr r, ASTNodePtr b, bool g = false) : 
                        ASTNode(l), name(std::move(n)), selfParam(std::move(s)), params(std::move(p)),
-                       returnType(std::move(r)), body(std::move(b)) {}
+                       returnType(std::move(r)), body(std::move(b)), hasGenericParams(g) {}
 };
 
 

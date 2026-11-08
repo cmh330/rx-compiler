@@ -135,4 +135,6 @@ private:
     std::any operate(antlr4::ParserRuleContext *context);
     ASTNodePtr applyDotSuffix(ASTNodePtr object, RxParser::DotSuffixContext *context, int line); // a.(), a.(...)
     ASTNodePtr applyPostfixSuffix(ASTNodePtr object, RxParser::PostfixSuffixContext *context); // 调用，下标，点号
+    std::vector<TypePathSegment> buildPath(RxParser::PathInExpressionContext *context);
+    ASTNodePtr makeIntLiteral(int line, const std::string &text);
 };

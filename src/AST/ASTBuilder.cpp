@@ -3,8 +3,7 @@
 
 std::any ASTBuilder::visitLiteralExpression(RxParser::LiteralExpressionContext *context) {
     if (context->INTEGER_LITERAL() != nullptr) {
-        long long value = std::stoll(context->INTEGER_LITERAL()->getText());
-        ASTNodePtr p = std::make_shared<IntLiteral>(static_cast<int>(context->getStart()->getLine()), value);
+        ASTNodePtr p = makeIntLiteral(static_cast<int>(context->getStart()->getLine()), context->INTEGER_LITERAL()->getText());
         return std::any(p);
     }
 
@@ -74,8 +73,8 @@ std::any ASTBuilder::visitNonBlockPrimary(RxParser::NonBlockPrimaryContext *cont
             ASTNodePtr p = std::make_shared<StructExpression>(line, structName, std::move(fields));
             return std::any(p);
         }
-        std::string name = context->pathInExpression()->getText(); // TODO: 路径被压成了字符串
-        ASTNodePtr p = std::make_shared<Identifier>(static_cast<int>(context->getStart()->getLine()), name);
+        
+        ASTNodePtr p = std::make_shared<Identifier>(static_cast<int>(context->getStart()->getLine()), buildPath(context->pathInExpression()));
         return std::any(p);
     }
     // 括号
@@ -511,14 +510,12 @@ std::any ASTBuilder::visitMagnitude(RxParser::MagnitudeContext *context) {
     int line = static_cast<int>(context->getStart()->getLine());
 
     if (context->INTEGER_LITERAL() != nullptr) {
-        long long value = std::stoll(context->INTEGER_LITERAL()->getText());
-        ASTNodePtr p = std::make_shared<IntLiteral>(line, value);
+        ASTNodePtr p = makeIntLiteral(line, context->INTEGER_LITERAL()->getText());
         return std::any(p);
     }
 
     if (context->pathInExpression() != nullptr) {
-        std::string name = context->pathInExpression()->getText(); // TODO
-        ASTNodePtr p = std::make_shared<Identifier>(line, name);
+        ASTNodePtr p = std::make_shared<Identifier>(line, buildPath(context->pathInExpression()));
         return std::any(p);
     }
 
@@ -532,8 +529,7 @@ std::any ASTBuilder::visitConstValue(RxParser::ConstValueContext *context) {
     int line = static_cast<int>(context->getStart()->getLine());
 
     if (context->INTEGER_LITERAL() != nullptr) {
-        long long value = std::stoll(context->INTEGER_LITERAL()->getText());
-        ASTNodePtr p = std::make_shared<IntLiteral>(line, value);
+        ASTNodePtr p = makeIntLiteral(line, context->INTEGER_LITERAL()->getText());
         return std::any(p);
     }
 
@@ -548,8 +544,7 @@ std::any ASTBuilder::visitConstValue(RxParser::ConstValueContext *context) {
     }
 
     if (context->pathInExpression() != nullptr) {
-        std::string name = context->pathInExpression()->getText(); // TODO
-        ASTNodePtr p = std::make_shared<Identifier>(line, name);
+        ASTNodePtr p = std::make_shared<Identifier>(line, buildPath(context->pathInExpression()));
         return std::any(p);
     }
 
@@ -793,6 +788,13 @@ std::any ASTBuilder::visitBlockExpression(RxParser::BlockExpressionContext *cont
     if (context->statementExpression() != nullptr) {
         // 带尾表达式的块
         tail = std::any_cast<ASTNodePtr>(visit(context->statementExpression()));
+    }
+    else if (!statements.empty()) {
+        auto last = std::dynamic_pointer_cast<ExpressionStatement>(statements.back());
+        if (last != nullptr && !last->hasSemi) {
+            tail = last->expression;
+            statements.pop_back();
+        }
     }
 
     ASTNodePtr p = std::make_shared<BlockExpression>(line, std::move(statements), tail);
@@ -1128,8 +1130,7 @@ std::any ASTBuilder::visitConditionPrimaryWithoutBareBlock(RxParser::ConditionPr
     }
 
     if (context->pathInExpression() != nullptr) {
-        std::string name = context->pathInExpression()->getText();   // TODO
-        return std::any(ASTNodePtr(std::make_shared<Identifier>(line, name)));
+        return std::any(ASTNodePtr(std::make_shared<Identifier>(line, buildPath(context->pathInExpression()))));
     }
 
     if (context->LPAREN() != nullptr) {
@@ -1355,7 +1356,8 @@ std::any ASTBuilder::visitFunctionDefinition(RxParser::FunctionDefinitionContext
 
     ASTNodePtr body = std::any_cast<ASTNodePtr>(visit(context->blockExpression()));
     
-    ASTNodePtr p = std::make_shared<FunctionDefinition>(line, name, selfParam, std::move(params), returnType, body);
+    bool hasGenericParams = (context->genericParams() != nullptr);
+    ASTNodePtr p = std::make_shared<FunctionDefinition>(line, name, selfParam, std::move(params), returnType, body, hasGenericParams);
     return std::any(p);
 }
 
@@ -1425,4 +1427,62 @@ std::any ASTBuilder::visitCrate(RxParser::CrateContext *context) {
     }
     ASTNodePtr p = std::make_shared<Crate>(line, items);
     return std::any(p);
+}
+
+
+std::vector<TypePathSegment> ASTBuilder::buildPath(RxParser::PathInExpressionContext *context) {
+    std::vector<TypePathSegment> segments;
+    for (auto *s : context->pathExprSegment()) {
+        TypePathSegment seg;
+        seg.name = s->pathIdentSegment()->getText();
+
+        if (s->genericArgs() != nullptr) {
+            for (auto *arg : s->genericArgs()->genericArg()) {
+                if (arg->typeRef() != nullptr) {
+                    seg.genericArgs.push_back(std::any_cast<ASTNodePtr>(visit(arg->typeRef())));
+                }
+            }
+        }
+        segments.push_back(std::move(seg));
+    }
+    return segments;
+}
+
+
+ASTNodePtr ASTBuilder::makeIntLiteral(int line, const std::string &text) {
+    // 后缀
+    std::string number = text;
+    std::string suffix;
+    for (int i = 0; i < 4; ++i) {
+        std::string suf;
+        switch (i) {
+            case 0: suf = "i32"; break;
+            case 1: suf = "u32"; break;
+            case 2: suf = "isize"; break;
+            case 3: suf = "usize"; break;
+        }
+        int n = suf.size();
+        if (number.size() > n && number.compare(number.size() - n, n, suf) == 0) {
+            suffix = suf;
+            number.erase(number.size() - n);
+            break;
+        }
+    }
+    // _
+    std::string cur;
+    for (char c : number) {
+        if (c != '_') cur += c;
+    }
+    // 进制
+    int base = 10;
+    if (cur.size() > 2 && cur[0] == '0') {
+        char c = cur[1];
+        if (c == 'x') base = 16;
+        else if (c == 'b') base = 2;
+        else if (c == 'o') base = 8;
+        if (base != 10) cur.erase(0, 2);
+    }
+
+    long long value = std::stoll(cur, nullptr, base);
+    return std::make_shared<IntLiteral>(line, value, suffix);
 }

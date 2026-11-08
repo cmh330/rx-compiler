@@ -1,13 +1,15 @@
 #pragma once
 #include "ASTNode.h"
+#include "Type.h"
 #include <string>
 #include <vector>
 
 class IntLiteral : public ASTNode {
 public:
     const long long value;
+    const std::string suffix;
 
-    IntLiteral(int l, long long v) : ASTNode(l), value(v) {}
+    IntLiteral(int l, long long v, std::string s = "") : ASTNode(l), value(v), suffix(std::move(s)) {}
 };
 
 
@@ -32,9 +34,24 @@ public:
 
 class Identifier : public ASTNode {
 public:
+    const std::vector<TypePathSegment> segments;
     const std::string name;
  
-    Identifier(int l, std::string n) : ASTNode(l), name(std::move(n)) {}
+    Identifier(int l, std::vector<TypePathSegment> s) : ASTNode(l), segments(std::move(s)), name(joinNames(segments)) {}
+
+    bool isSimple() const {
+        return segments.size() == 1 && segments[0].genericArgs.empty(); 
+    }
+
+private:
+    static std::string joinNames(const std::vector<TypePathSegment> &segs) {
+        std::string joined;
+        for (int i = 0; i < segs.size(); ++i) {
+            if (i > 0) joined += "::";
+            joined += segs[i].name;
+        }
+        return joined;
+    }
 };
 
 
