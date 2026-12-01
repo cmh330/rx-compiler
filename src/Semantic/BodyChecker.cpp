@@ -4,7 +4,7 @@
 #include "../AST/Statement.h"
 #include <set>
 
-TypePtr BodyChecker::checkExpression(const ASTNode *node, TypePtr expected) {
+TypePtr BodyChecker::checkExpression_(const ASTNode *node, TypePtr expected) {
     if (auto *i = dynamic_cast<const IntLiteral*>(node)) {
         if (!i->suffix.empty()) {
             TypePtr t = makePrimitiveByName(i->suffix);
@@ -211,6 +211,7 @@ TypePtr BodyChecker::checkExpression(const ASTNode *node, TypePtr expected) {
                 else if (declared == nullptr) {
                     throw SemanticError(let->line, "let needs a type or a value");
                 }
+                table.exprTypes[let] = finalType;
                 scopes.declare(Variable{let->name, let->isMut, finalType});
             }
 
@@ -648,7 +649,7 @@ TypePtr BodyChecker::checkExpression(const ASTNode *node, TypePtr expected) {
         return checkArguments(f, c->args, f->selfKind != SelfKind::None, c->line);
     }
 
-        if (auto *m = dynamic_cast<const MethodCallExpression*>(node)) {
+    if (auto *m = dynamic_cast<const MethodCallExpression*>(node)) {
         // obj类型
         bool objMutable = true;
         bool objCrossed = false;
@@ -777,7 +778,7 @@ void BodyChecker::checkFunction(FunctionInfo *f) {
 }
 
 
-TypePtr BodyChecker::checkPlace(const ASTNode *node, bool &isMutable, bool &crossRef) {
+TypePtr BodyChecker::checkPlace_(const ASTNode *node, bool &isMutable, bool &crossRef) {
     if (auto *i = dynamic_cast<const Identifier*>(node)) {
         if (i->isSimple()) {
             Variable *v = scopes.find(i->name);
@@ -1054,4 +1055,18 @@ void BodyChecker::checkReborrow(const ASTNode *node, TypePtr actual, int line) {
     bool crossed = false;
     checkPlace(node, m, crossed);
     if (crossed) throw SemanticError(line, "cannot reborrow a stored &mut through shared");
+}
+
+
+TypePtr BodyChecker::checkExpression(const ASTNode *node, TypePtr expected) {
+    TypePtr t = checkExpression_(node, expected);
+    table.exprTypes[node] = t;
+    return t;
+}
+
+
+TypePtr BodyChecker::checkPlace(const ASTNode *node, bool &isMutable, bool &crossRef) {
+    TypePtr t = checkPlace_(node, isMutable, crossRef);
+    table.exprTypes[node] = t;
+    return t;
 }

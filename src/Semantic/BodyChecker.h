@@ -19,6 +19,7 @@ private:
         TypePtr breakType; // 已经遇到break的类型
     };
     std::vector<LoopInfo> loops;
+    TypePtr checkPlace_(const ASTNode *node, bool &isMutable, bool &crossRef);
     TypePtr checkPlace(const ASTNode *node, bool &isMutable, bool &crossRef);
     bool isPlace(const ASTNode *node);
     bool isCopy(TypePtr t);
@@ -32,7 +33,8 @@ private:
 
 public:
     BodyChecker(SymbolTable &t, ItemChecker &i) : table(t), items(i) {}
-    TypePtr checkExpression(const ASTNode *node, TypePtr expected);
+    TypePtr checkExpression_(const ASTNode *node, TypePtr expected);
     ItemChecker::Context context{nullptr}; // 当前函数的self
     void checkFunction(FunctionInfo *f);
+    TypePtr checkExpression(const ASTNode *node, TypePtr expected);
 };

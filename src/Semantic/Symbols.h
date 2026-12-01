@@ -6,6 +6,7 @@
 #include <vector>
 #include <map>
 #include <algorithm>
+#include <unordered_map>
 
 enum class SelfKind {
     None,   // 没有self的函数
@@ -83,6 +84,7 @@ public:
     std::map<std::string, std::shared_ptr<ConstInfo>> consts; // 顶层
     std::vector<std::shared_ptr<FunctionInfo>> associatedFunctions; // 方法&关联函数
     std::vector<std::shared_ptr<ConstInfo>> associatedConsts; // 关联常量
+    std::unordered_map<const ASTNode*, TypePtr> exprTypes;
 
     StructInfo *findStruct(const std::string &name) const {
         auto it = structs.find(name);
