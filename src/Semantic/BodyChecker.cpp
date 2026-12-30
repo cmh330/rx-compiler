@@ -210,6 +210,9 @@ TypePtr BodyChecker::checkExpression_(const ASTNode *node, TypePtr expected) {
         TypePtr result = SemanticType::unit();
         if (b->tail != nullptr) {
             result = checkExpression(b->tail.get(), expected);
+            if (neverReached && expected != nullptr && !canCoerce(result, expected)) {
+                throw SemanticError(b->tail->line, "block tail type mismatch");
+            }
         } 
         if (neverReached) {
             result = SemanticType::never();
