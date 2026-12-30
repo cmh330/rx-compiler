@@ -9,10 +9,10 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 find_package(Threads REQUIRED)
 find_package(antlr4-cpp-runtime CONFIG REQUIRED)
 
-set(RX_SRC "${CMAKE_CURRENT_SOURCE_DIR}/../src")
+set(RX_SRC "${CMAKE_CURRENT_SOURCE_DIR}/src")
 
 add_executable(code
-    main.cpp
+    ${RX_SRC}/main.cpp
 
     generated/RxLexer.cpp
     generated/RxParser.cpp
