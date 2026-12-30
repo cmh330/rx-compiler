@@ -85,6 +85,7 @@ public:
     std::vector<std::shared_ptr<FunctionInfo>> associatedFunctions; // 方法&关联函数
     std::vector<std::shared_ptr<ConstInfo>> associatedConsts; // 关联常量
     std::unordered_map<const ASTNode*, TypePtr> exprTypes;
+    std::unordered_map<const ASTNode*, FunctionInfo*> methodTargets;
 
     StructInfo *findStruct(const std::string &name) const {
         auto it = structs.find(name);

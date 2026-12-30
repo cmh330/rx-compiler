@@ -1,5 +1,6 @@
 #pragma once
 #include "IRGenerator.h"
+#include "../AST/Expression.h"
 #include "../Semantic/Symbols.h"
 #include <map>
 #include <cstdint>
@@ -34,6 +35,7 @@ private:
         int breakBlock;
         Value slot; // 给带值loop
         bool hasValue;
+        TypePtr resultType = nullptr;
     };
     std::vector<LoopContext> loops; // 每个函数一个
     std::vector<StructInfo*> cloneStructs;
@@ -41,9 +43,10 @@ private:
 
     void declareBuiltins();
     void genEntry();
+    std::vector<ParamInfo> getAllParams(const FunctionInfo *f);
     void genFunction(FunctionInfo *f);
     TypePtr getType(const ASTNode *node); // semantic type of node
-    Value genExpression(const ASTNode *node);
+    Value genExpression(const ASTNode *node, const TypePtr &expected = nullptr);
     Value genBinary(const std::string &opName, const TypePtr &type, Value left, Value right);
     bool genStatement(const ASTNode *node);
     std::string getFunctionName(const FunctionInfo *f); // function name in IR
@@ -55,6 +58,7 @@ private:
     void storeArrayValues(const Slot &slot, bool isRepeat, const std::vector<Value> &elementValues);
     Slot returnSlot{};
     StructInfo *currentOwner = nullptr;
+    TypePtr currentReturnType;
     bool genAggregateInto(const ASTNode *node, const Slot &destination);
     Value genAggregateClone(const ASTNode *object, const TypePtr &resultType);
     void genCloneInto(const TypePtr &type, Value sourcePtr, Value destPtr);

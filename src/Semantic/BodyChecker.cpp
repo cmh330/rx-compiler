@@ -64,27 +64,8 @@ TypePtr BodyChecker::checkExpression_(const ASTNode *node, TypePtr expected) {
         bool isLogic = (op == "&&" || op == "||");
         bool isCompare = (op == ">" || op == ">=" || op == "<" || op == "<=" || op == "==" || op == "!=");
 
-        TypePtr lt;
-        TypePtr rt;
-        if (isLogic) {
-            lt = checkExpression(b->left.get(), SemanticType::boolean());
-            rt = checkExpression(b->right.get(), SemanticType::boolean());
-        }
-        else if (isShift) {
-            lt = checkExpression(b->left.get(), expected);
-            rt = checkExpression(b->right.get(), nullptr);
-        }
-        else {
-            TypePtr temp = isCompare ? nullptr : expected;
-            auto *leftInt = dynamic_cast<const IntLiteral*>(b->left.get());
-            if (leftInt != nullptr && leftInt->suffix.empty()) {
-                rt = checkExpression(b->right.get(), temp);
-                lt = checkExpression(b->left.get(), isCompare ? rt : removeOneShared(rt));
-            } else {
-                lt = checkExpression(b->left.get(), temp);
-                rt = checkExpression(b->right.get(), isCompare ? lt : removeOneShared(lt));
-            }
-        }
+        TypePtr lt = checkExpression(b->left.get(), nullptr);
+        TypePtr rt = checkExpression(b->right.get(), nullptr);
 
         if (isLogic) {
             if ((lt->kind != TypeKind::BOOL && lt->kind != TypeKind::NEVER) || (rt->kind != TypeKind::BOOL && rt->kind != TypeKind::NEVER)) {
@@ -136,7 +117,7 @@ TypePtr BodyChecker::checkExpression_(const ASTNode *node, TypePtr expected) {
 
     if (auto *u = dynamic_cast<const UnaryExpression*>(node)) {
         if (u->op == "-") {
-            TypePtr t = checkExpression(u->operand.get(), expected);
+            TypePtr t = checkExpression(u->operand.get(), nullptr);
             if (t->kind == TypeKind::NEVER) return t;
             t = removeOneShared(t);
             if (!t->isSigned()) throw SemanticError(u->line, "operator - needs a signed integer");
@@ -144,7 +125,7 @@ TypePtr BodyChecker::checkExpression_(const ASTNode *node, TypePtr expected) {
         }
 
         else if (u->op == "!") {
-            TypePtr t = checkExpression(u->operand.get(), expected);
+            TypePtr t = checkExpression(u->operand.get(), nullptr);
             if (t->kind == TypeKind::NEVER) return t;
             t = removeOneShared(t);
             if (!t->isInteger() && t->kind != TypeKind::BOOL) throw SemanticError(u->line, "operator ! needs bool or integer");
@@ -161,10 +142,6 @@ TypePtr BodyChecker::checkExpression_(const ASTNode *node, TypePtr expected) {
         else if (u->op == "&" || u->op == "&mut" || u->op == "&&" || u->op == "&&mut") {
             bool isMut = (u->op == "&mut" || u->op == "&&mut");
             bool twice = (u->op == "&&" || u->op == "&&mut");
-            TypePtr temp = nullptr;
-            if (expected != nullptr && expected->kind == TypeKind::REF) temp = expected->element;
-            else if (expected != nullptr && expected->isInteger()) temp = expected;
-            if (twice && temp != nullptr) temp = (temp->kind == TypeKind::REF) ? temp->element : nullptr;
 
             TypePtr t;
             if (isPlace(u->operand.get())) {
@@ -176,7 +153,7 @@ TypePtr BodyChecker::checkExpression_(const ASTNode *node, TypePtr expected) {
                 }
             }
             else {
-                t = checkExpression(u->operand.get(), temp);
+                t = checkExpression(u->operand.get(), nullptr);
             }
 
             if (t->kind == TypeKind::NEVER) return SemanticType::never();
@@ -257,7 +234,7 @@ TypePtr BodyChecker::checkExpression_(const ASTNode *node, TypePtr expected) {
         }
 
         TypePtr thenType = checkExpression(ifExpr->thenBranch.get(), expected);
-        TypePtr elseType = checkExpression(ifExpr->elseBranch.get(), (expected != nullptr || thenType->kind == TypeKind::NEVER) ? expected : thenType);
+        TypePtr elseType = checkExpression(ifExpr->elseBranch.get(), expected);
         
         TypePtr merged;
         if (thenType->kind == TypeKind::NEVER) {
@@ -265,7 +242,7 @@ TypePtr BodyChecker::checkExpression_(const ASTNode *node, TypePtr expected) {
         } else if (elseType->kind == TypeKind::NEVER) {
             merged = thenType;
         } else {
-            merged = mergeTypes(thenType, elseType);
+            merged = mergeTypes(thenType, elseType, expected);
             if (merged == nullptr) {
                 throw SemanticError(ifExpr->line, "if branches have different types");
             }
@@ -339,21 +316,18 @@ TypePtr BodyChecker::checkExpression_(const ASTNode *node, TypePtr expected) {
             if (!loops.back().isLoop) {
                 throw SemanticError(b->line, "break with value is only allowed in loop");
             }
-            TypePtr temp = loops.back().breakType != nullptr ? loops.back().breakType : loops.back().expected;
+
+            TypePtr temp = loops.back().expected;
             valueType = checkExpression(b->value.get(), temp);
         }
 
         LoopInfo &info = loops.back();
         if (valueType->kind != TypeKind::NEVER) {
-            if (info.breakType == nullptr) {
-                info.breakType = valueType;
-            } else {
-                TypePtr m = mergeTypes(info.breakType, valueType);
-                if (m == nullptr) {
-                    throw SemanticError(b->line, "break values have different types");
-                }
-                info.breakType = m;
+            TypePtr m = mergeTypes(info.breakType, valueType, info.expected);
+            if (m == nullptr) {
+                throw SemanticError(b->line, "break values have different types");
             }
+            info.breakType = m;
         }
         return SemanticType::never();
     }
@@ -369,7 +343,7 @@ TypePtr BodyChecker::checkExpression_(const ASTNode *node, TypePtr expected) {
         if (!targetMutable) {
             throw SemanticError(a->line, "cannot assign to immutable place");
         }
-        TypePtr valueType = checkExpression(a->value.get(), isShift ? nullptr : targetType);
+        TypePtr valueType = checkExpression(a->value.get(), op == "=" ? targetType : nullptr);
         bool targetNever = (targetType->kind == TypeKind::NEVER);
 
         if (valueType->kind == TypeKind::NEVER || targetNever) {
@@ -477,15 +451,12 @@ TypePtr BodyChecker::checkExpression_(const ASTNode *node, TypePtr expected) {
         TypePtr elementType = nullptr;
         bool neverReached = false;
         for (const ASTNodePtr &e : a->elements) {
-            TypePtr t = checkExpression(e.get(), elementType != nullptr ? elementType : temp);
+            TypePtr t = checkExpression(e.get(), temp);
             if (t->kind == TypeKind::NEVER) {
                 neverReached = true;
             }
-            else if (elementType == nullptr) {
-                elementType = t;
-            }
             else {
-                TypePtr m = mergeTypes(t, elementType);
+                TypePtr m = mergeTypes(elementType, t, temp);
                 if (m == nullptr) {
                     throw SemanticError(a->line, "array elements have different types");
                 }
@@ -514,6 +485,12 @@ TypePtr BodyChecker::checkExpression_(const ASTNode *node, TypePtr expected) {
         }
         if (t->kind == TypeKind::NEVER) {
             return SemanticType::never();
+        }
+        if (temp != nullptr) {
+            if (!canCoerce(t, temp)) {
+                throw SemanticError(r->line, "array element type mismatch");
+            }
+            t = temp;
         }
         if (n > 1 && !isCopy(t)) {
             throw SemanticError(r->line, "array element must be Copy to repeat");
@@ -667,18 +644,50 @@ TypePtr BodyChecker::checkExpression_(const ASTNode *node, TypePtr expected) {
 
         // clone
         if (m->method == "clone") {
-            if (!m->args.empty()) throw SemanticError(m->line, "clone takes no arguments");
-            TypePtr clone = t;
+            TypePtr base = t;
             while (true) {
-                if (clone->kind == TypeKind::REF && !clone->isMut) {
-                    return isClone(clone->element) ? clone->element : clone;
+                TypePtr candidates[] = {
+                    base,
+                    SemanticType::ref(base, false),
+                    SemanticType::ref(base, true)
+                };
+
+                bool found = false;
+
+                for (const TypePtr &candidate : candidates) {
+                    bool isRef = (candidate->kind == TypeKind::REF);
+                    TypePtr ownerType = isRef ? candidate->element : candidate;
+
+                    if (ownerType->kind == TypeKind::STRUCT) {
+                        StructInfo *s = table.findStruct(ownerType->structName);
+                        auto it = s->methods.find("clone");
+
+                        if (it != s->methods.end()) {
+                            FunctionInfo *f = it->second;
+                            if ((!isRef && f->selfKind == SelfKind::Value) ||
+                                (isRef && f->selfKind == SelfKind::Ref &&
+                                 f->selfIsMut == candidate->isMut)) {
+                                found = true;
+                                break;
+                            }
+                        }
+                    }
+
+                    if (isRef && !candidate->isMut && isClone(candidate->element)) {
+                        if (!m->args.empty()) {
+                            throw SemanticError(m->line, "clone takes no arguments");
+                        }
+                        return candidate->element;
+                    }
                 }
-                if (clone->kind != TypeKind::REF && isClone(clone)) return clone;
-                if (clone->kind == TypeKind::REF || clone->kind == TypeKind::BOX) {
-                    clone = clone->element;
-                    continue;
+
+                if (found) break;
+
+                if (base->kind != TypeKind::REF && base->kind != TypeKind::BOX) {
+                    throw SemanticError(m->line, "type is not clone");
                 }
-                throw SemanticError(m->line, "type is not clone");
+
+                base = base->element;
             }
         }
 
@@ -707,6 +716,7 @@ TypePtr BodyChecker::checkExpression_(const ASTNode *node, TypePtr expected) {
             if (f->selfKind == SelfKind::Ref && f->selfIsMut && !objMutable) {
                 throw SemanticError(m->line, "receiver must be mutable");
             }
+            table.methodTargets[m] = f;
             return checkArguments(f, m->args, false, m->line);
         }
 
@@ -1003,11 +1013,16 @@ bool BodyChecker::isEq(TypePtr t) {
 }
 
 
-TypePtr BodyChecker::mergeTypes(TypePtr a, TypePtr b) {
-    if (sameType(a, b)) return a;
-    if (a->kind == TypeKind::REF && b->kind == TypeKind::REF && sameType(a->element, b->element)) {
-        return a->isMut ? b : a;
+TypePtr BodyChecker::mergeTypes(TypePtr a, TypePtr b, TypePtr expected) {
+    if (expected != nullptr) {
+        if (a != nullptr && !canCoerce(a, expected)) return nullptr;
+        if (!canCoerce(b, expected)) return nullptr;
+        return expected;
     }
+
+    if (a == nullptr) return b;
+    if (canCoerce(b, a)) return a;
+    if (canCoerce(a, b)) return b;
     return nullptr;
 }
 

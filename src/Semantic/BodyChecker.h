@@ -26,7 +26,7 @@ private:
     bool isClone(TypePtr t);
     bool canCoerce(TypePtr actual, TypePtr expected);
     bool isEq(TypePtr t);
-    TypePtr mergeTypes(TypePtr a, TypePtr b);
+    TypePtr mergeTypes(TypePtr a, TypePtr b, TypePtr expected);
     TypePtr removeOneShared(TypePtr t);
     TypePtr checkArguments(FunctionInfo *f, const std::vector<ASTNodePtr> &args, bool selfInArgs, int line);
     void checkReborrow(const ASTNode *node, TypePtr actual, int line);

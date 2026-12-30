@@ -91,22 +91,12 @@ Module ASTToIR::generate() {
 
 void ASTToIR::genFunction(FunctionInfo *f) {
     currentOwner = f->owner;
+    currentReturnType = f->returnType;
     returnSlot = Slot{};
     bool returnsAggregate = (f->returnType->kind == TypeKind::STRUCT || f->returnType->kind == TypeKind::ARRAY || f->returnType->kind == TypeKind::VEC);
     IRType retType = returnsAggregate ? IRType::Void : toIRType(f->returnType);
 
-    std::vector<ParamInfo> allParams = f->params;
-    if (f->selfKind != SelfKind::None) {
-        // 把 self 加进去
-        TypePtr selfType = SemanticType::structType(currentOwner->name);
-        if (f->selfKind == SelfKind::Ref) {
-            selfType = SemanticType::ref(selfType, f->selfIsMut);
-        }
-
-        bool isBindingMut = (f->selfKind == SelfKind::Value && f->selfIsMut);
-        allParams.insert(allParams.begin(), ParamInfo{"self", isBindingMut, selfType});
-    }
-
+    std::vector<ParamInfo> allParams = getAllParams(f);
     std::vector<Param> params;
     if (returnsAggregate) {
         params.push_back({IRType::Ptr, "ret.addr"});
@@ -150,7 +140,7 @@ void ASTToIR::genFunction(FunctionInfo *f) {
         return;
     }
 
-    Value result = genExpression(f->node->body.get());
+    Value result = genExpression(f->node->body.get(), currentReturnType);
     popScope();
     if (retType == IRType::Void) ir.newRet();
     else if (result.type == IRType::Void) ir.newUnreachable();
@@ -167,7 +157,15 @@ TypePtr ASTToIR::getType(const ASTNode *node) {
 }
 
 
-Value ASTToIR::genExpression(const ASTNode *node) {
+Value ASTToIR::genExpression(const ASTNode *node, const TypePtr &expected) {
+    // 引用转换
+    if (expected != nullptr && expected->kind == TypeKind::REF) {
+        TypePtr actual = getType(node);
+        if (actual->kind == TypeKind::REF && !sameType(actual->element, expected->element)) {
+            return genAggregateSource(node, expected->element);
+        }
+    }
+
     if (dynamic_cast<const CallExpression*>(node) == nullptr && dynamic_cast<const MethodCallExpression*>(node) == nullptr) {
         TypePtr type = getType(node);
         if (type->kind == TypeKind::ARRAY || type->kind == TypeKind::STRUCT || type->kind == TypeKind::VEC) {
@@ -341,13 +339,13 @@ Value ASTToIR::genExpression(const ASTNode *node) {
             return Value();
         }
 
-        Value right = genExpression(b->right.get());
+        bool isCompare = (b->op == "==" || b->op == "!=" || b->op == "<" || b->op == "<=" || b->op == ">" || b->op == ">=");
+        TypePtr type = isCompare ? getType(b->left.get()) : getType(node);
+
+        Value right = genExpression(b->right.get(), isCompare ? type : nullptr);
         if (getType(b->right.get())->kind == TypeKind::NEVER) {
             return Value();
         }
-
-        bool isCompare = (b->op == "==" || b->op == "!=" || b->op == "<" || b->op == "<=" || b->op == ">" || b->op == ">=");
-        TypePtr type = isCompare ? getType(b->left.get()) : getType(node);
         if (isCompare) {
             while (type->kind == TypeKind::REF) {
                 type = type->element;
@@ -430,7 +428,7 @@ Value ASTToIR::genExpression(const ASTNode *node) {
                     }
                 }
                 else {
-                    v = genExpression(arg);
+                    v = genExpression(arg, getType(node)->element);
                     if (argType->kind == TypeKind::NEVER) {
                         return Value();
                     }
@@ -537,9 +535,10 @@ Value ASTToIR::genExpression(const ASTNode *node) {
             throw std::runtime_error("genExpression: function not found: " + path->name);
         }
 
+        std::vector<ParamInfo> allParams = getAllParams(f);
         std::vector<Value> args;
-        for (const ASTNodePtr &a : c->args) {
-            const ASTNode *arg = a.get();
+        for (int i = 0; i < c->args.size(); ++i) {
+            const ASTNode *arg = c->args[i].get();
             TypePtr type = getType(arg);
             bool isAggregate = (type->kind == TypeKind::STRUCT || type->kind == TypeKind::ARRAY || type->kind == TypeKind::VEC);
 
@@ -551,7 +550,7 @@ Value ASTToIR::genExpression(const ASTNode *node) {
                 args.push_back(ptr);
             }
             else {
-                Value v = genExpression(arg);
+                Value v = genExpression(arg, allParams[i].type);
                 if (type->kind == TypeKind::NEVER || v.type == IRType::Void) return Value();
                 args.push_back(v);
             }
@@ -621,13 +620,13 @@ Value ASTToIR::genExpression(const ASTNode *node) {
         ir.newCondBr(condition, thenBlock, hasElse ? elseBlock : endBlock);
 
         ir.setBlock(thenBlock);
-        Value thenValue = genExpression(i->thenBranch.get());
+        Value thenValue = genExpression(i->thenBranch.get(), getType(node));
         if (hasValue && thenValue.type != IRType::Void) ir.newStore(thenValue, slot);
         ir.newBr(endBlock);
 
         if (hasElse) {
             ir.setBlock(elseBlock);
-            Value elseValue = genExpression(i->elseBranch.get());
+            Value elseValue = genExpression(i->elseBranch.get(), getType(node));
             if (hasValue && elseValue.type != IRType::Void) ir.newStore(elseValue, slot);
             ir.newBr(endBlock);
         }
@@ -692,7 +691,7 @@ Value ASTToIR::genExpression(const ASTNode *node) {
             return Value();
         }
 
-        Value right = genExpression(value);
+        Value right = genExpression(value, a->op == "=" ? getType(a->target.get()) : nullptr);
         if (rightType->kind == TypeKind::NEVER) {
             return Value();
         }
@@ -748,7 +747,7 @@ Value ASTToIR::genExpression(const ASTNode *node) {
         ir.newBr(bodyBlock);
 
         ir.setBlock(bodyBlock);
-        loops.push_back({bodyBlock, endBlock, slot, hasValue});
+        loops.push_back({bodyBlock, endBlock, slot, hasValue, getType(node)});
         genExpression(l->body.get());
         loops.pop_back();
         ir.newBr(bodyBlock);
@@ -774,7 +773,7 @@ Value ASTToIR::genExpression(const ASTNode *node) {
                 }
             }
             else {
-                Value v = genExpression(value);
+                Value v = genExpression(value, context.resultType);
                 if (context.hasValue && v.type != IRType::Void) {
                     ir.newStore(v, context.slot);
                 }
@@ -807,7 +806,7 @@ Value ASTToIR::genExpression(const ASTNode *node) {
         }
 
         else {
-            Value v = genExpression(r->value.get());
+            Value v = genExpression(r->value.get(), currentReturnType);
             if (getType(r->value.get())->kind == TypeKind::NEVER) {
                 ir.newUnreachable();
             }
@@ -850,7 +849,9 @@ Value ASTToIR::genExpression(const ASTNode *node) {
         const ASTNode *object = m->object.get();
         TypePtr objectType = getType(object);
         
-        if (m->method == "clone") {
+        auto method = table.methodTargets.find(m);
+
+        if (m->method == "clone" && method == table.methodTargets.end()) {
             TypePtr resultType = getType(node);
 
             if (resultType->isInteger() || resultType->kind == TypeKind::BOOL ||
@@ -885,18 +886,8 @@ Value ASTToIR::genExpression(const ASTNode *node) {
             ++refs;
         }
 
-        if (receiverType->kind == TypeKind::STRUCT && m->method != "clone") {
-            StructInfo *owner = table.findStruct(receiverType->structName);
-            if (owner == nullptr) {
-                throw std::runtime_error("genExpression: unknown struct: " + receiverType->structName);
-            }
-
-            auto it = owner->methods.find(m->method);
-            if (it == owner->methods.end()) {
-                throw std::runtime_error("genExpression: method not found: " + m->method);
-            }
-
-            FunctionInfo *f = it->second;
+        if (method != table.methodTargets.end()) {
+            FunctionInfo *f = method->second;
             bool receiverIsPlace = isPlace(object);
             Value base;
 
@@ -955,7 +946,7 @@ Value ASTToIR::genExpression(const ASTNode *node) {
                     args.push_back(ptr);
                 }
                 else {
-                    Value v = genExpression(arg);
+                    Value v = genExpression(arg, type);
                     if (getType(arg)->kind == TypeKind::NEVER) return Value();
                     args.push_back(v);
                 }
@@ -1044,7 +1035,7 @@ Value ASTToIR::genExpression(const ASTNode *node) {
                 }
             }
             else {
-                value = genExpression(arg);
+                value = genExpression(arg, elementType);
                 if (value.type == IRType::Void) return Value();
             }
 
@@ -1340,7 +1331,7 @@ bool ASTToIR::genStatement(const ASTNode *node) {
         }
 
         Value v;
-        if (value != nullptr) v = genExpression(value);
+        if (value != nullptr) v = genExpression(value, type);
 
         if (type->kind == TypeKind::UNIT) {
             declareVariable(let->name, Slot{Value(), type});
@@ -1585,7 +1576,16 @@ bool ASTToIR::collectStructValues(const StructExpression *st, std::vector<Value>
             continue;
         }
 
-        Value fieldValue = genExpression(value);
+        TypePtr expected;
+        if (fieldType->kind == TypeKind::REF) {
+            StructInfo *s = (st->name == "Self") ? currentOwner : table.findStruct(st->name);
+            const FieldInfo *info = s == nullptr ? nullptr : s->findField(field.name);
+            if (info == nullptr) {
+                throw std::runtime_error("collectStructValues: unknown field: " + field.name);
+            }
+            expected = info->type;
+        }
+        Value fieldValue = genExpression(value, expected);
         if (fieldType->kind == TypeKind::NEVER) {
             return false;
         }
@@ -1634,6 +1634,7 @@ void ASTToIR::storeStructValues(const StructExpression *st, const Slot &slot, co
 
 
 bool ASTToIR::collectArrayValues(const Array *arr, const ArrayRepeat *repeat, std::vector<Value> &elementValues) {
+    TypePtr arrayType = arr != nullptr ? getType(arr) : getType(repeat);
     int cnt = arr != nullptr ? arr->elements.size() : 1;
     for (int i = 0; i < cnt; ++i) {
         const ASTNodePtr &e = arr != nullptr ? arr->elements[i] : repeat->value;
@@ -1692,7 +1693,7 @@ bool ASTToIR::collectArrayValues(const Array *arr, const ArrayRepeat *repeat, st
             throw std::runtime_error("collectArrayValues: array element type not supported yet");
         }
 
-        elementValues.push_back(genExpression(e.get()));
+        elementValues.push_back(genExpression(e.get(), arrayType->element));
     }
     return true;
 }
@@ -2124,4 +2125,20 @@ Value ASTToIR::genEqual(const TypePtr &type, Value leftPtr, Value rightPtr) {
     }
 
     throw std::runtime_error("genEqual: unsupported comparison type");
+}
+
+
+std::vector<ParamInfo> ASTToIR::getAllParams(const FunctionInfo *f) {
+    std::vector<ParamInfo> allParams = f->params;
+    if (f->selfKind != SelfKind::None) {
+        // self
+        TypePtr selfType = SemanticType::structType(f->owner->name);
+        if (f->selfKind == SelfKind::Ref) {
+            selfType = SemanticType::ref(selfType, f->selfIsMut);
+        }
+
+        bool isBindingMut = (f->selfKind == SelfKind::Value && f->selfIsMut);
+        allParams.insert(allParams.begin(), ParamInfo{"self", isBindingMut, selfType});
+    }
+    return allParams;
 }

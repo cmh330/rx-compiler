@@ -105,7 +105,8 @@ std::string Function::str() const {
 
 
 std::string Module::str() const {
-    std::string s = "";
+    std::string s = "target datalayout = \"e-m:e-p:32:32-i64:64-n32-S128\"\n";
+    s += "target triple = \"riscv32-unknown-elf\"\n\n";
     for (const Declaration &d : declares) {
         s += "declare " + typeName(d.retType) + " @" + d.name + "(";
         for (int i = 0; i < d.paramTypes.size(); ++i) {
